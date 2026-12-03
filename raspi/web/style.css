@@ -901,3 +901,25 @@ input[type=range]::-webkit-slider-thumb {
   .view { padding: 16px; }
   .fab { bottom: 20px; right: 16px; }
 }
+
+/* The gesture control stays visible while navigating dashboard views. */
+#main-content { display: flex; flex-direction: column; flex: 1; }
+.gesture-control {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: none;
+  gap: 12px;
+  min-height: 48px;
+  padding: 8px clamp(16px, 3vw, 32px);
+  border-bottom: 1px solid var(--bg-3);
+  background: var(--bg-1);
+}
+.gesture-control[data-mode="listening"] #gesture-control-label { color: var(--green); }
+#gesture-control-countdown { margin-inline-start: 6px; font-variant-numeric: tabular-nums; }
+.gesture-control-error:empty { display: none; }
+.gesture-control-error { color: var(--red); }
+#gesture-control-toggle { flex-shrink: 0; }

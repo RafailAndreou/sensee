@@ -6,7 +6,7 @@ import os
 import sys
 import threading
 import time
-from queue import Queue
+from queue import Full, Queue
 from types import SimpleNamespace
 
 import cv2
@@ -16,6 +16,7 @@ from gesture_engine.core.confirmation import TouchConfirmation
 from gesture_engine.core.cursor_control import CursorController
 from voice_engine.voice_controller import VoiceController
 from gesture_engine.core.matching import find_matched_config
+from gesture_engine.core.workers import minimum_confidence_for_gesture
 from gesture_engine.core.movement import start_hand_movement_monitor
 from gesture_engine.core.touch_gestures import (
     TOUCH_CONFIRM_FRAMES,
@@ -24,7 +25,6 @@ from gesture_engine.core.touch_gestures import (
     resolve_detected_hand,
     snapshot_to_multi_hand_landmarks,
 )
-from gesture_engine.core.wake_gate import WakeGate
 from gesture_engine.capture import open_camera_capture
 from gesture_engine.overlay import OVERLAY_DURATION_SECONDS, draw_action_overlay
 from gesture_engine.runtime import GestureRuntime
@@ -33,6 +33,7 @@ from gesture_engine.ha_startup import start_home_assistant_in_background
 from server import config_cache, file, homeassistant
 from server.discovery import get_local_ip
 from server.events import send_msg
+from server.gesture_control import gesture_control
 from server.streamer import set_frame_from_bgr
 
 configure_logging()
@@ -46,17 +47,21 @@ class GestureApp:
         self.latest_frame_ts = 0
         self.latest_frame_lock = threading.Lock()
         self.latest_result = None
+        self.last_processed_inference = -1
+        self.last_processed_generation = None
+        self.last_submitted_ts = -1
         self.latest_result_lock = threading.Lock()
 
+        self.wake_gate = gesture_control
         self.runtime = GestureRuntime(
             send_msg=send_msg,
             get_active_configs=config_cache.get_active_configs,
             trigger_ha_action=homeassistant.trigger_ha_action,
+            can_dispatch=self.wake_gate.allows,
         )
         self.touch_confirmation = TouchConfirmation(confirm_frames=TOUCH_CONFIRM_FRAMES)
         self.wrist_queue = Queue(maxsize=1)
-        self.wake_gate = WakeGate(file.load_gesture_settings)
-        self.cursor_controller = CursorController(file.load_ironman_params)
+        self.cursor_controller = CursorController(file.load_ironman_params, can_dispatch=self.wake_gate.allows)
         self.voice_controller = VoiceController(file.load_voice_settings)
 
     def _get_latest_frame_ts(self):
@@ -72,35 +77,61 @@ class GestureApp:
             return self.latest_result
 
     def enqueue_detected_gesture(
-        self, gesture_name, handedness, timestamp_ms, score=1.0
+        self, gesture_name, handedness, timestamp_ms, generation, score=1.0
     ):
-        if not self.wake_gate.allows(gesture_name):
+        if not self.wake_gate.allows(gesture_name, generation):
             return
         self.runtime.enqueue_gesture(
             SimpleNamespace(category_name=gesture_name, score=score),
             handedness,
             timestamp_ms,
+            generation,
         )
 
     def gesture_callback(self, result, _output_image, timestamp_ms):
+        generation = self.wake_gate.generation_for_frame(timestamp_ms)
+        if generation is None:
+            return
         with self.latest_result_lock:
-            self.latest_result = result
-        if result.gestures:
-            for hand_idx, gesture_list in enumerate(result.gestures):
-                handedness = (
-                    result.handedness[hand_idx][0].category_name
-                    if result.handedness
-                    else "Unknown"
-                )
-                self.enqueue_detected_gesture(
-                    gesture_list[0].category_name,
-                    handedness,
-                    timestamp_ms,
-                    gesture_list[0].score,
-                )
+            if self.latest_result is None or timestamp_ms > self.latest_result[1]:
+                self.latest_result = result, timestamp_ms, generation
+
+    def process_inference(self, snapshot, landmarks, timestamp_ms, generation):
+        if self.last_processed_generation != generation:
+            self.touch_confirmation = TouchConfirmation(confirm_frames=TOUCH_CONFIRM_FRAMES)
+            self.last_processed_generation = generation
+        if not landmarks:
+            self.touch_confirmation = TouchConfirmation(confirm_frames=TOUCH_CONFIRM_FRAMES)
+
+        recognized = [
+            (i, names[0]) for i, names in enumerate(snapshot.gestures or [])
+            if names and names[0].score >= minimum_confidence_for_gesture(names[0].category_name)
+        ]
+        observed = [result.category_name for _, result in recognized]
+        for hand in landmarks:
+            observed.extend(name for name, touching in detect_touch_gestures(hand) if touching)
+        self.wake_gate.observe(observed, timestamp_ms, generation)
+
+        for i, result in recognized:
+            hand = (snapshot.handedness[i][0].category_name
+                    if i < len(snapshot.handedness or []) and snapshot.handedness[i] else "Unknown")
+            self.enqueue_detected_gesture(result.category_name, hand, timestamp_ms, generation, result.score)
+
+        if not self.wake_gate.allows(generation=generation):
+            self.touch_confirmation = TouchConfirmation(confirm_frames=TOUCH_CONFIRM_FRAMES)
+            return
+        for i, hand in enumerate(landmarks):
+            self.process_touch_gestures_for_hand(
+                i, hand, resolve_detected_hand(snapshot, i), timestamp_ms, generation
+            )
+            try:
+                self.wrist_queue.put_nowait(hand.landmark[0])
+            except Full:
+                pass
+        self._feed_ironman_mode(snapshot, landmarks, generation)
 
     def process_touch_gestures_for_hand(
-        self, hand_idx, hand_landmarks, detected_hand, timestamp_ms
+        self, hand_idx, hand_landmarks, detected_hand, timestamp_ms, generation
     ):
         for gesture_name, is_touching in detect_touch_gestures(hand_landmarks):
             matched_config = find_matched_config(
@@ -115,8 +146,9 @@ class GestureApp:
                     )
                 else:
                     action_key = self.cursor_controller.resolve_action(gesture_name)
-                    if action_key and action_key not in ("move_cursor", "scroll", "scroll_up", "scroll_down"):
-                        self.cursor_controller.fire_action(action_key)
+                    if (action_key and self.wake_gate.allows(gesture_name, generation)
+                            and action_key not in ("move_cursor", "scroll", "scroll_up", "scroll_down")):
+                        self.cursor_controller.fire_action(action_key, generation=generation)
                 continue
 
             action_name = str(matched_config.get("action", ""))
@@ -128,9 +160,9 @@ class GestureApp:
             elif not is_touching:
                 continue
 
-            self.enqueue_detected_gesture(gesture_name, detected_hand, timestamp_ms)
+            self.enqueue_detected_gesture(gesture_name, detected_hand, timestamp_ms, generation)
 
-    def _feed_ironman_mode(self, snapshot, multi_hand_landmarks) -> None:
+    def _feed_ironman_mode(self, snapshot, multi_hand_landmarks, generation) -> None:
         if not multi_hand_landmarks:
             return
 
@@ -145,28 +177,28 @@ class GestureApp:
                 if not gesture_list or hand_idx >= len(multi_hand_landmarks):
                     continue
                 action_key = self.cursor_controller.resolve_action(gesture_list[0].category_name)
-                if action_key is None:
+                if action_key is None or not self.wake_gate.allows(gesture_list[0].category_name, generation):
                     continue
                 if action_key == "move_cursor":
                     tip = multi_hand_landmarks[hand_idx].landmark[8]
-                    self.cursor_controller.feed(tip.x, tip.y)
+                    self.cursor_controller.feed(tip.x, tip.y, generation=generation)
                     return
                 if action_key == "scroll_up":
-                    self.cursor_controller.feed_scroll_up()
+                    self.cursor_controller.feed_scroll_up(generation=generation)
                     return
                 if action_key == "scroll_down":
-                    self.cursor_controller.feed_scroll_down()
+                    self.cursor_controller.feed_scroll_down(generation=generation)
                     return
                 if action_key == "scroll":
                     wrist = multi_hand_landmarks[hand_idx].landmark[0]
-                    self.cursor_controller.feed_scroll(wrist.x, wrist.y)
+                    self.cursor_controller.feed_scroll(wrist.x, wrist.y, generation=generation)
                     return
-                self.cursor_controller.fire_action(action_key)
+                self.cursor_controller.fire_action(action_key, generation=generation)
                 break
 
         if always_track:
             tip = multi_hand_landmarks[0].landmark[8]
-            self.cursor_controller.feed(tip.x, tip.y)
+            self.cursor_controller.feed(tip.x, tip.y, generation=generation)
 
     def run(self):
         self.wake_gate.prime()
@@ -208,44 +240,36 @@ class GestureApp:
             while cap.isOpened():
                 ret, frame = cap.read()
                 if not ret:
+                    time.sleep(0.01)
                     continue
 
+                self.wake_gate.note_frame()
                 rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
                 mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
-                timestamp_ms = int(time.time() * 1000)
+                timestamp_ms = max(self.last_submitted_ts + 1, int(time.monotonic() * 1000))
+                self.last_submitted_ts = timestamp_ms
+                self._update_latest_frame_ts(timestamp_ms)
                 recognizer.recognize_async(mp_image, timestamp_ms)
 
-                snapshot = self._get_latest_snapshot()
-                multi_hand_landmarks = snapshot_to_multi_hand_landmarks(snapshot)
+                result = self._get_latest_snapshot()
 
                 if cv2.waitKey(1) & 0xFF in (ord("q"), ord("Q")):
                     break
 
-                if multi_hand_landmarks:
-                    for hand_idx, hand_landmarks in enumerate(multi_hand_landmarks):
-                        try:
-                            detected_hand = resolve_detected_hand(snapshot, hand_idx)
-                            self.process_touch_gestures_for_hand(
-                                hand_idx,
-                                hand_landmarks,
-                                detected_hand,
-                                timestamp_ms,
-                            )
-
-                            wrist = hand_landmarks.landmark[0]
+                if result:
+                    snapshot, observed_ts, generation = result
+                    if self.wake_gate.generation_for_frame(observed_ts) == generation:
+                        landmarks = snapshot_to_multi_hand_landmarks(snapshot) or []
+                        if observed_ts > self.last_processed_inference:
+                            self.last_processed_inference = observed_ts
                             try:
-                                self.wrist_queue.put_nowait(wrist)
-                            except Exception:
-                                pass
-                        except Exception as e:
-                            logger.warning("Hand processing error: %s", e)
-
-                    self._feed_ironman_mode(snapshot, multi_hand_landmarks)
-
-                    for draw_hand_landmarks in multi_hand_landmarks:
-                        mp_drawing.draw_landmarks(
-                            frame, draw_hand_landmarks, mp_hands.HAND_CONNECTIONS
-                        )
+                                self.process_inference(snapshot, landmarks, observed_ts, generation)
+                            except Exception as exc:
+                                logger.warning("Hand processing error: %s", exc)
+                        for hand_landmarks in landmarks:
+                            mp_drawing.draw_landmarks(
+                                frame, hand_landmarks, mp_hands.HAND_CONNECTIONS
+                            )
 
                 if MIRROR_PREVIEW:
                     frame = cv2.flip(frame, 1)
@@ -257,10 +281,10 @@ class GestureApp:
                     draw_action_overlay(frame, overlay_label)
 
                 set_frame_from_bgr(frame)
-                self._update_latest_frame_ts(timestamp_ms)
                 cv2.imshow("MediaPipe Hands", frame)
 
         finally:
+            self.wake_gate.camera_stopped()
             logger.info("Shutting down gracefully...")
             cap.release()
             recognizer.close()

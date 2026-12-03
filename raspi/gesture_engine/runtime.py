@@ -54,6 +54,7 @@ class GestureRuntime:
         get_active_configs: GetActiveConfigsFn,
         trigger_ha_action: TriggerHaActionFn,
         policy: RuntimePolicy | None = None,
+        can_dispatch: Callable[..., bool] = lambda **_: True,
     ) -> None:
         """Initialize runtime dependencies and synchronized shared state.
 
@@ -67,13 +68,14 @@ class GestureRuntime:
         self.get_active_configs = get_active_configs
         self.trigger_ha_action = trigger_ha_action
         self.policy = policy or RuntimePolicy()
+        self.can_dispatch = can_dispatch
 
-        self.gesture_queue: deque[tuple[SimpleNamespace, str, int]] = deque(maxlen=1)
+        self.gesture_queue: deque[tuple[SimpleNamespace, str, int, int | None]] = deque(maxlen=1)
         self.gesture_queue_lock = threading.Lock()
         self.gesture_event = threading.Event()
         
-        self.action_queue: Queue[tuple[str, str]] = Queue(maxsize=1)
-        self.volume_queue: Queue[tuple[str, str]] = Queue(maxsize=1)
+        self.action_queue: Queue[tuple[str, str, int | None]] = Queue(maxsize=1)
+        self.volume_queue: Queue[tuple[str, str, int | None]] = Queue(maxsize=1)
 
         self.action_trigger_times: dict[str, float] = {}
         self.action_trigger_lock = threading.Lock()
@@ -90,32 +92,33 @@ class GestureRuntime:
         gesture: SimpleNamespace,
         handedness: str,
         event_ts_ms: int,
+        generation: int | None = None,
     ) -> None:
         """Publish the latest gesture event and wake the worker thread."""
         with self.gesture_queue_lock:
-            self.gesture_queue.append((gesture, handedness, event_ts_ms))
+            self.gesture_queue.append((gesture, handedness, event_ts_ms, generation))
             self.gesture_event.set()
 
-    def pop_latest_gesture(self) -> tuple[SimpleNamespace, str, int] | None:
+    def pop_latest_gesture(self) -> tuple[SimpleNamespace, str, int, int | None] | None:
         """Return the most recent gesture event, or None when queue is empty."""
         with self.gesture_queue_lock:
             if not self.gesture_queue:
                 self.gesture_event.clear()
                 return None
 
-            gesture, handedness, event_ts_ms = self.gesture_queue.pop()
+            event = self.gesture_queue.pop()
             if not self.gesture_queue:
                 self.gesture_event.clear()
-            return gesture, handedness, event_ts_ms
+            return event
 
-    def take_action(self, gesture_name: str, detected_hand: str = "Unknown") -> None:
+    def take_action(self, gesture_name: str, detected_hand: str = "Unknown", generation: int | None = None) -> None:
         """Dispatch a recognized gesture to the action execution layer.
 
         Args:
             gesture_name: Normalized or raw gesture label to resolve.
             detected_hand: Handedness label associated with the detection.
         """
-        take_action(self, gesture_name, detected_hand)
+        take_action(self, gesture_name, detected_hand, generation)
 
     def start_workers(
         self,

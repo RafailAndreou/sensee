@@ -29,7 +29,8 @@ class CursorController:
       - DELAY : sleep between each interpolation step (seconds)
     """
 
-    def __init__(self, load_params_fn):
+    def __init__(self, load_params_fn, can_dispatch=lambda **_: True):
+        self._can_dispatch = can_dispatch
         self._load_params_fn = load_params_fn
         self._params_cache: dict = {}
         self._params_cache_ts: float = 0.0
@@ -44,23 +45,23 @@ class CursorController:
         self._thread = threading.Thread(target=self._run, daemon=True, name="CursorController")
         self._thread.start()
 
-    def feed(self, x: float, y: float) -> None:
+    def feed(self, x: float, y: float, *, generation: int | None = None) -> None:
         """Push a normalized (0–1) landmark position. Drops oldest if full."""
-        self._enqueue_latest((x, y, "cursor"))
+        self._enqueue_latest((x, y, "cursor", generation))
 
-    def feed_scroll(self, x: float, y: float) -> None:
+    def feed_scroll(self, x: float, y: float, *, generation: int | None = None) -> None:
         """Legacy continuous scroll mode based on wrist movement."""
-        self._enqueue_latest((x, y, "scroll"))
+        self._enqueue_latest((x, y, "scroll", generation))
 
-    def feed_scroll_up(self) -> None:
+    def feed_scroll_up(self, *, generation: int | None = None) -> None:
         """Push a request for directional scroll up mode."""
-        self._enqueue_latest((0.0, 0.0, "scroll_up"))
+        self._enqueue_latest((0.0, 0.0, "scroll_up", generation))
 
-    def feed_scroll_down(self) -> None:
+    def feed_scroll_down(self, *, generation: int | None = None) -> None:
         """Push a request for directional scroll down mode."""
-        self._enqueue_latest((0.0, 0.0, "scroll_down"))
+        self._enqueue_latest((0.0, 0.0, "scroll_down", generation))
 
-    def _enqueue_latest(self, item: tuple[float, float, str]) -> None:
+    def _enqueue_latest(self, item: tuple[float, float, str, int | None]) -> None:
         try:
             self.cursor_queue.put_nowait(item)
             return
@@ -95,14 +96,15 @@ class CursorController:
             return None
         return self._reverse_map.get(normalize_name(gesture_name))
 
-    def fire_action(self, action_key: str) -> None:
+    def fire_action(self, action_key: str, *, generation: int | None = None) -> None:
         """Execute a one-shot PC action with per-action cooldown."""
         now = time.monotonic()
         with self._action_lock:
             if now - self._action_cooldowns.get(action_key, 0) < _ACTION_COOLDOWN_SECONDS:
                 return
             self._action_cooldowns[action_key] = now
-        execute_pc_action(action_key.replace("_", " "))
+        if self._can_dispatch(generation=generation):
+            execute_pc_action(action_key.replace("_", " "))
 
     def _run(self) -> None:
         prev_x: float | None = None
@@ -111,9 +113,10 @@ class CursorController:
         scroll_accum: float = 0.0
         last_scroll_tick: float = 0.0
 
+        prev_generation = None
         while True:
             try:
-                x, y, mode = self.cursor_queue.get(timeout=0.15)
+                x, y, mode, generation = self.cursor_queue.get(timeout=0.15)
             except Empty:
                 # Gap in position feed — reset position so next entry starts without a jump.
                 # For scroll, keep the accumulator alive across brief recognition gaps
@@ -128,6 +131,16 @@ class CursorController:
                 logger.error("CursorController queue error: %s", e)
                 continue
 
+            if not self._can_dispatch(generation=generation):
+                prev_x = prev_y = None
+                prev_mode = None
+                scroll_accum = last_scroll_tick = 0.0
+                continue
+            if generation != prev_generation:
+                prev_generation = generation
+                prev_x = prev_y = None
+                prev_mode = None
+                scroll_accum = last_scroll_tick = 0.0
             params = self.get_params()
             if not params.get("enabled", False):
                 prev_x, prev_y = x, y
@@ -155,11 +168,11 @@ class CursorController:
                     last_tick=last_scroll_tick,
                 )
             else:
-                self._do_cursor(x, y, prev_x, prev_y, params)
+                self._do_cursor(x, y, prev_x, prev_y, params, generation)
 
             prev_x, prev_y = x, y
 
-    def _do_cursor(self, x, y, prev_x, prev_y, params):
+    def _do_cursor(self, x, y, prev_x, prev_y, params, generation=None):
         gain = params.get("gain", 5000)
         damp = max(params.get("damp", 50), 1)
         sensitivity = params.get("sensitivity", 3)
@@ -179,6 +192,8 @@ class CursorController:
         step_y = dy / steps
 
         for _ in range(steps):
+            if not self._can_dispatch(generation=generation):
+                break
             try:
                 pyautogui.moveRel(step_x, step_y, _pause=False)
             except Exception as e:

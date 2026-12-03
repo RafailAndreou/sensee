@@ -80,7 +80,9 @@ def process_gestures_loop(runtime: "GestureRuntime", get_latest_frame_ts) -> Non
             if latest_gesture is None:
                 continue
 
-            gesture, handedness, event_ts_ms = latest_gesture
+            gesture, handedness, event_ts_ms, generation = latest_gesture
+            if not runtime.can_dispatch(generation=generation):
+                continue
 
             latest_frame_ts_ms = get_latest_frame_ts()
             if is_stale_gesture(runtime, event_ts_ms, latest_frame_ts_ms):
@@ -99,7 +101,7 @@ def process_gestures_loop(runtime: "GestureRuntime", get_latest_frame_ts) -> Non
                 )
 
             runtime.send_msg(f"Gesture: {gesture_name} ({handedness})")
-            runtime.take_action(gesture_name, handedness)
+            runtime.take_action(gesture_name, handedness, generation)
 
         except IndexError:
             # deque is empty (handled safely)
@@ -114,8 +116,9 @@ def process_action_queue_loop(runtime: "GestureRuntime") -> None:
     """
     while True:
         try:
-            entity_id, action = runtime.action_queue.get()
-            runtime.trigger_ha_action(entity_id, action)
+            entity_id, action, generation = runtime.action_queue.get()
+            if runtime.can_dispatch(generation=generation):
+                runtime.trigger_ha_action(entity_id, action)
         except Exception as e:
             logger.error("Error processing action queue item: %s", e)
 
@@ -125,8 +128,9 @@ def process_volume_loop(runtime: "GestureRuntime") -> None:
     while True:
         try:
             # This will wait quietly without using CPU until a volume action arrives
-            entity_id, action = runtime.volume_queue.get()
-            runtime.trigger_ha_action(entity_id, action)
+            entity_id, action, generation = runtime.volume_queue.get()
+            if runtime.can_dispatch(generation=generation):
+                runtime.trigger_ha_action(entity_id, action)
         except Exception as e:
             logger.error("Error processing volume action: %s", e)
             

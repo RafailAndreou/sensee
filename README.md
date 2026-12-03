@@ -21,6 +21,8 @@ Think of Sensee like this:
 
 The web dashboard handles setup and configuration, while the engine handles real-time detection and execution.
 
+The dashboard shows when the camera is ready, when Sensee is waiting for its wake gesture, and when it is listening. Enable **Require a wake gesture** in gesture settings to use a timed listening window. **Pause gestures** stops gesture-triggered TV and PC actions for this engine session (including cursor gestures). A command already sent to a device cannot be recalled. Resume starts a fresh wake window only after you perform the wake gesture again if wake mode is enabled. The camera preview, configuration, and voice controls are separate; pausing gestures does not turn them off. Pause resets when the engine restarts.
+
 ## The Loop
 
 ### 1. Configure

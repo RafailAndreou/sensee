@@ -1,6 +1,7 @@
 import { applyStaticTranslations, navigate, setLanguage } from './router.js';
 import { setSidebarCollapsed } from './sidebar.js';
 import { startPolling } from './server-status.js';
+import { startGestureControl } from './gesture-control.js';
 
 document.addEventListener('DOMContentLoaded', () => {
   // Sidebar nav
@@ -23,4 +24,5 @@ document.addEventListener('DOMContentLoaded', () => {
   applyStaticTranslations();
   navigate('dashboard');
   startPolling();
+  startGestureControl();
 });

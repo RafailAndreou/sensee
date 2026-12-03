@@ -48,4 +48,5 @@ export function setLanguage(lang) {
   closeAllModals();
   invalidateDashboardCache();
   dispatch();
+  document.dispatchEvent(new Event("sensee:language"));
 }

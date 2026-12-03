@@ -1,6 +1,15 @@
 import { state } from './state.js';
 
 export const TRANSLATIONS_EL = {
+  'Gestures paused': 'Οι χειρονομίες είναι σε παύση',
+  'Waiting for camera': 'Αναμονή για κάμερα',
+  'Waiting for wake gesture': 'Αναμονή για χειρονομία ενεργοποίησης',
+  'Listening for gestures': 'Ανίχνευση χειρονομιών',
+  'Gesture status unavailable': 'Η κατάσταση χειρονομιών δεν είναι διαθέσιμη',
+  'Pause gestures': 'Παύση χειρονομιών',
+  'Resume gestures': 'Συνέχιση χειρονομιών',
+  'Could not confirm the change. Checking again…': 'Η αλλαγή δεν επιβεβαιώθηκε. Νέος έλεγχος…',
+
   // Sidebar
   'Gesture Controller': 'Έλεγχος Χειρονομιών',
   'Dashboard': 'Πίνακας',

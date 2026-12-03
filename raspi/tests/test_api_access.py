@@ -57,6 +57,21 @@ class ApiAccessTests(unittest.TestCase):
             publish.assert_called_once_with(save.call_args.args[0])
             self.assertEqual(main.app.state.sensee.current_config, save.call_args.args[0])
 
+    def test_gesture_pause_is_shared_and_rejects_invalid_and_cross_origin_requests(self):
+        control = main.gesture_control
+        control.set_paused(False)
+        self.addCleanup(control.set_paused, False)
+        self.assertEqual(self.client.get("/gesture-control").json()["mode"], "camera_waiting")
+        self.assertEqual(self.client.post("/gesture-control", json={"paused": "true"}).status_code, 422)
+        self.assertEqual(self.client.post("/gesture-control", json={"paused": True},
+                         headers={"Origin": "http://other-site.test"}).status_code, 403)
+        response = self.client.post("/gesture-control", json={"paused": True})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["mode"], "paused")
+        self.assertEqual(self.client.get("/gesture-control").json()["mode"], "paused")
+        self.assertEqual(self.client.post("/gesture-control", json={"paused": False})
+                         .json()["mode"], "camera_waiting")
+
     def test_settings_and_controls_work_without_pairing(self):
         with patch.object(main.file, 'load_voice_settings', return_value={}), patch.object(main.file, 'save_voice_settings') as save, patch.object(main.voice_status, 'notify_settings_changed'):
             self.assertEqual(self.client.post('/voice-settings', json={'enabled': True}).status_code, 200)

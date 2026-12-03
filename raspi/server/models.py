@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 
 
 class Configuration(BaseModel):
@@ -25,6 +25,10 @@ class HAPairStartRequest(BaseModel):
 class HAPairSubmitRequest(BaseModel):
     flow_id: str
     user_input: dict
+
+
+class GesturePauseRequest(BaseModel):
+    paused: StrictBool
 
 
 class GestureSettings(BaseModel):

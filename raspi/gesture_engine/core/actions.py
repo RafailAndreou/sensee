@@ -138,6 +138,7 @@ def execute_configured_action(
     runtime: "GestureRuntime",
     matched_config: Mapping[str, Any],
     gesture_name: str,
+    generation: int | None = None,
 ) -> None:
     """Run a matched configuration through cooldown and routing checks.
 
@@ -146,6 +147,8 @@ def execute_configured_action(
         matched_config: Config matched to current gesture and hand.
         gesture_name: Gesture name used for logging and notifications.
     """
+    if not runtime.can_dispatch(generation=generation):
+        return
     action, device_name, connection_type, entity_id, is_volume = _extract_action_context(matched_config)
 
     if not should_execute_action(runtime, action, device_name):
@@ -163,14 +166,14 @@ def execute_configured_action(
 
     if connection_type == "smart":
         try:
-            handle_smart_device_action(runtime, entity_id, action, is_volume)
+            handle_smart_device_action(runtime, entity_id, action, is_volume, generation)
         except Exception as e:
             logger.error("Error queueing Home Assistant action: %s", e)
         return
 
     # Handle IR devices (volume and non-volume actions)
     try:
-        handle_ir_device_action(runtime, entity_id, action)
+        handle_ir_device_action(runtime, entity_id, action, generation)
     except Exception as e:
         logger.error("Error queueing IR action: %s", e)
 
@@ -179,6 +182,7 @@ def take_action(
     runtime: "GestureRuntime",
     gesture_name: str,
     detected_hand: str = "Unknown",
+    generation: int | None = None,
 ) -> None:
     """Resolve gesture-hand mapping and dispatch the configured action.
 
@@ -193,4 +197,4 @@ def take_action(
     if matched_config is None:
         return
 
-    execute_configured_action(runtime, matched_config, gesture_name)
+    execute_configured_action(runtime, matched_config, gesture_name, generation)

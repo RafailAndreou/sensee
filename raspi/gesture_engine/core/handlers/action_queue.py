@@ -9,7 +9,7 @@ if TYPE_CHECKING:
     from gesture_engine.runtime import GestureRuntime
 
 
-def queue_latest_action(runtime: "GestureRuntime", entity_id: str, action: str) -> None:
+def queue_latest_action(runtime: "GestureRuntime", entity_id: str, action: str, generation: int | None = None) -> None:
     """Keep only the newest queued action to avoid stale backlog execution."""
     action_queue = runtime.action_queue
 
@@ -19,4 +19,4 @@ def queue_latest_action(runtime: "GestureRuntime", entity_id: str, action: str) 
         except Empty:
             pass
 
-    action_queue.put_nowait((entity_id, action))
+    action_queue.put_nowait((entity_id, action, generation))

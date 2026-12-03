@@ -42,8 +42,16 @@
       </div>
     </nav>
 
-    <main class="main" id="main-content">
-      <!-- Views render here -->
+    <main class="main">
+      <section id="gesture-control" class="gesture-control" data-mode="unknown" aria-label="Gesture controls">
+        <div>
+          <span id="gesture-control-label" role="status" data-i18n="Gesture status unavailable">Gesture status unavailable</span>
+          <span id="gesture-control-countdown" aria-hidden="true"></span>
+          <div id="gesture-control-error" class="gesture-control-error" role="alert"></div>
+        </div>
+        <button class="btn btn-ghost btn-sm" type="button" id="gesture-control-toggle" disabled>Pause gestures</button>
+      </section>
+      <div id="main-content"><!-- Views render here --></div>
     </main>
   </div>
 

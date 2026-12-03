@@ -12,6 +12,7 @@ from server import config_cache, file
 from server import homeassistant
 from server.config_validation import validate_configuration_payload
 from server.events import send_msg
+from server.gesture_control import gesture_control
 
 logger = get_logger(__name__)
 from server.models import (
@@ -21,6 +22,7 @@ from server.models import (
     HAPairStartRequest,
     HAPairSubmitRequest,
     GestureSettings,
+    GesturePauseRequest,
     IronmanParams,
     VoiceSettings,
 )
@@ -219,6 +221,17 @@ def post_event(name: str):
     send_msg(name)
     return JSONResponse({"ok": True, "event": name})
 
+@app.get("/gesture-control")
+def get_gesture_control():
+    return gesture_control.status()
+
+
+@app.post("/gesture-control")
+def post_gesture_control(request: GesturePauseRequest):
+    gesture_control.set_paused(request.paused)
+    return gesture_control.status()
+
+
 @app.post("/gesture-settings")
 def post_gesture_settings(settings: GestureSettings):
     logger.info("Received gesture settings: %s", settings.model_dump())
@@ -226,9 +239,11 @@ def post_gesture_settings(settings: GestureSettings):
     
     if not settings.wakeEnabled:
         file.delete_gesture_settings()
+        gesture_control.invalidate_settings()
         return {"status": "disabled"}
     
     file.save_gesture_settings(settings.model_dump())
+    gesture_control.invalidate_settings()
     return {"status": "saved"}
 
 @app.get("/gesture-settings")
