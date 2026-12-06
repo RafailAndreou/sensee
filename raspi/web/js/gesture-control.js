@@ -26,7 +26,7 @@ export function startGestureControl() {
   const error = document.getElementById('gesture-control-error');
   if (!panel || !label || !countdown || !toggle || !error) return;
 
-  let current = null, version = 0, pendingWrite = false, pendingRead = false;
+  let current = null, version = 0, pendingWrite = false, readingVersion = null;
   function render() {
     const view = describeGestureControl(current);
     panel.dataset.mode = current?.mode ?? 'unknown';
@@ -38,19 +38,19 @@ export function startGestureControl() {
   }
 
   async function check() {
-    if (pendingWrite || pendingRead) return;
-    pendingRead = true;
+    if (document.hidden || readingVersion === version) return;
+    readingVersion = version;
     const before = version;
     try {
       const status = await api.get('/gesture-control');
-      if (before === version) {
+      if (before === version && !pendingWrite) {
         current = status;
         error.textContent = '';
       }
     } catch {
-      if (before === version) current = null;
+      if (before === version && !pendingWrite) current = null;
     } finally {
-      pendingRead = false;
+      if (readingVersion === before) readingVersion = null;
       if (before === version) render();
     }
   }
@@ -58,22 +58,36 @@ export function startGestureControl() {
   toggle.addEventListener('click', async () => {
     const view = describeGestureControl(current);
     if (!view.canToggle || pendingWrite) return;
-    ++version;
+    const writeVersion = ++version;
     pendingWrite = true;
     error.textContent = '';
     render();
     try {
-      current = await api.post('/gesture-control', { paused: !view.paused });
+      const status = await api.post('/gesture-control', { paused: !view.paused });
+      if (version === writeVersion) current = status;
     } catch {
       current = null;
       error.textContent = t('Could not confirm the change. Checking again…');
     } finally {
       pendingWrite = false;
       render();
+      if (version !== writeVersion) {
+        // A foreground refresh may have reached the server before this write.
+        ++version;
+        check();
+      }
     }
   });
 
+  document.addEventListener('visibilitychange', () => {
+    ++version;
+    current = null;
+    render();
+    check();
+  });
   document.addEventListener('sensee:language', render);
   check();
-  setInterval(check, 1000);
+  setInterval(() => {
+    if (!pendingWrite) check();
+  }, 1000);
 }
