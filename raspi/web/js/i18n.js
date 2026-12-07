@@ -19,6 +19,10 @@ export const TRANSLATIONS_EL = {
   'Connected': 'Συνδεδεμένο',
   'Disconnected': 'Αποσυνδεδεμένο',
 
+  'Open navigation': 'Άνοιγμα πλοήγησης',
+  'Close navigation': 'Κλείσιμο πλοήγησης',
+  'Collapse sidebar': 'Σύμπτυξη πλευρικής στήλης',
+
   // Dashboard
   'Gesture Mappings': 'Αντιστοιχίσεις Χειρονομιών',
   '↻ Sync': '↻ Συγχρονισμός',
