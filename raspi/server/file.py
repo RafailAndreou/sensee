@@ -5,10 +5,14 @@ import copy
 import tempfile
 import threading
 
+from gesture_engine import control
 from gesture_engine.log import get_logger
 
 logger = get_logger(__name__)
-PERSISTENCE_LOCK = threading.RLock()
+PERSISTENCE_LOCK = control.lock
+_settings_cache = {}
+_settings_revisions = {}
+_settings_lock = threading.Lock()
 
 
 # When running as a PyInstaller EXE the bundle root is read-only.
@@ -44,7 +48,7 @@ def _atomic_write(path: str, content: str) -> None:
 def _save_json(path: str, value) -> None:
     # Serialize before touching disk: invalid input cannot damage a saved file.
     content = json.dumps(value, indent=4, ensure_ascii=False, allow_nan=False)
-    with PERSISTENCE_LOCK:
+    with PERSISTENCE_LOCK, control.lock:
         try:
             with open(path, encoding="utf-8") as stream:
                 previous = stream.read()
@@ -54,7 +58,11 @@ def _save_json(path: str, value) -> None:
             pass
         except (json.JSONDecodeError, UnicodeError) as error:
             logger.warning("Keeping existing backup of damaged %s: %s", path, error)
+        control.invalidate("configuration")
         _atomic_write(path, content)
+        with _settings_lock:
+            _settings_cache.pop(path, None)
+            _settings_revisions[path] = _settings_revisions.get(path, 0) + 1
     logger.info("Settings saved to %s", path)
 
 
@@ -84,6 +92,27 @@ def load_configure_json() -> list:
     return _load_json(CONFIG_FILE_PATH, [])
 
 
+def settings_revision(path):
+    with _settings_lock:
+        return _settings_revisions.get(path, 0)
+
+
+def _load_settings(path, default):
+    """API saves invalidate these snapshots; manual file edits need a restart."""
+    with _settings_lock:
+        cached = _settings_cache.get(path)
+    if cached is not None:
+        return copy.deepcopy(cached)
+    with PERSISTENCE_LOCK:
+        with _settings_lock:
+            cached = _settings_cache.get(path)
+        if cached is None:
+            cached = _load_json(path, default)
+            with _settings_lock:
+                _settings_cache[path] = cached
+    return copy.deepcopy(cached)
+
+
 def save_ha_config(config: dict):
     _save_json(HA_CONFIG_PATH, config)
 
@@ -103,10 +132,14 @@ def load_gesture_settings() -> dict:
         "wakeEnabled": False,
         "holdDurationSeconds": 2,
         "activeWindowSeconds": 5,
-        "selectedGesture": "Open Hand",
+        "selectedGesture": "Open Palm",
     }
     try:
-        return _load_json(GESTURE_SETTINGS_PATH, defaults)
+        from gesture_engine.core.matching import gesture_display_name, SUPPORTED_GESTURES
+        settings = _load_settings(GESTURE_SETTINGS_PATH, defaults)
+        name = gesture_display_name(settings.get("selectedGesture", "Open Palm"))
+        settings["selectedGesture"] = name if name in SUPPORTED_GESTURES else "Open Palm"
+        return settings
     except Exception as e:
         logger.warning("Error loading gesture settings: %s", e)
         return defaults
@@ -115,11 +148,15 @@ def load_gesture_settings() -> dict:
 def delete_gesture_settings() -> None:
     # Removing both files prevents recovery from re-enabling the wake gate.
     with PERSISTENCE_LOCK:
+        control.invalidate("configuration")
         for path in (GESTURE_SETTINGS_PATH, GESTURE_SETTINGS_PATH + ".bak"):
             try:
                 os.remove(path)
             except FileNotFoundError:
                 continue
+        with _settings_lock:
+            _settings_cache.pop(GESTURE_SETTINGS_PATH, None)
+            _settings_revisions[GESTURE_SETTINGS_PATH] = _settings_revisions.get(GESTURE_SETTINGS_PATH, 0) + 1
 
 
 _IRONMAN_DEFAULTS = {
@@ -159,7 +196,7 @@ def _copy_ironman_defaults() -> dict:
 
 def load_ironman_params() -> dict:
     try:
-        data = _load_json(IRONMAN_PARAMS_PATH, {})
+        data = _load_settings(IRONMAN_PARAMS_PATH, {})
         merged = _copy_ironman_defaults()
         merged.update(data)
 
@@ -197,7 +234,7 @@ _VOICE_DEFAULTS: dict = {
 
 def load_voice_settings() -> dict:
     try:
-        data = _load_json(VOICE_SETTINGS_PATH, {})
+        data = _load_settings(VOICE_SETTINGS_PATH, {})
         return {**_VOICE_DEFAULTS, **data}
     except Exception as e:
         logger.warning("Error loading voice settings: %s", e)
@@ -214,7 +251,17 @@ def save_camera_settings(settings: dict) -> None:
 
 def load_camera_settings() -> dict:
     try:
-        return _load_json(CAMERA_SETTINGS_PATH, {"useNetwork": False, "streamUrl": ""})
+        return _load_settings(CAMERA_SETTINGS_PATH, {"useNetwork": False, "streamUrl": ""})
     except Exception as e:
         logger.warning("Error loading camera settings: %s", e)
         return {"useNetwork": False, "streamUrl": ""}
+
+ENGINE_SETTINGS_PATH = os.path.join(_data_dir(), "engine_settings.json")
+PROFILES_PATH = os.path.join(_data_dir(), "mapping_profiles.json")
+
+def load_engine_settings():
+    from server.models import EngineSettings
+    return {**EngineSettings().model_dump(), **_load_settings(ENGINE_SETTINGS_PATH, {})}
+
+def save_engine_settings(settings):
+    _save_json(ENGINE_SETTINGS_PATH, settings)

@@ -1,6 +1,7 @@
 import threading
 import time
 
+from gesture_engine import control
 from gesture_engine.core.matching import canonical_gesture_name, normalize_name
 from gesture_engine.log import get_logger
 
@@ -24,7 +25,6 @@ class WakeGate:
         self._refresh_interval_seconds = max(0.1, float(refresh_interval_seconds))
 
         self._lock = threading.Lock()
-        self._settings_lock = threading.Lock()
         self._settings_refresh_ts = float("-inf")
 
         self._wake_enabled = False
@@ -41,6 +41,14 @@ class WakeGate:
         self._last_observation_ms = None
         self._wake_hold_started_ms = None
 
+        self._invalidate_callback = self.invalidate_settings
+        control.register(self._invalidate_callback)
+
+    def reset_tracking(self):
+        with self._lock:
+            self._wake_hold_started_ms = None
+            self._last_observation_ms = None
+
     def _gesture_key(self, gesture_name):
         normalized = " ".join(normalize_name(gesture_name).split())
         legacy_names = {
@@ -50,7 +58,7 @@ class WakeGate:
         return canonical_gesture_name(legacy_names.get(normalized, normalized))
 
     def _refresh_settings_if_needed(self, force=False):
-        with self._settings_lock:
+        with control.lock:
             self._refresh_settings(force)
 
     def _refresh_settings(self, force):
@@ -111,15 +119,18 @@ class WakeGate:
             self._reset_tracking_locked()
 
     def invalidate_settings(self):
-        with self._settings_lock, self._lock:
+        with control.lock, self._lock:
             self._settings_refresh_ts = float("-inf")
             self._reset_tracking_locked()
 
     def set_paused(self, paused):
-        with self._lock:
-            if self._paused != paused:
+        with control.lock:
+            with self._lock:
+                if self._paused == paused:
+                    return
                 self._paused = paused
                 self._reset_tracking_locked()
+            control.invalidate("gesture_pause_changed")
 
     def _camera_ready_locked(self, now):
         return self._last_frame_at is not None and now - self._last_frame_at <= 2

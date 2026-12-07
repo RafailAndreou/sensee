@@ -1,3 +1,4 @@
+import { normalizeGestureName } from './gestures.js';
 import { state, normalizeId } from './state.js';
 import { t } from './i18n.js';
 import { DEVICE_TYPES, DEVICE_META, GESTURES, HANDS, ACTIONS_BY_TYPE, BRANDS_BY_TYPE } from './constants.js';
@@ -10,15 +11,21 @@ import { showPairingWizard } from './pairing.js';
 
 export function openAddWizard() {
   const draft = { id: nextId(), connectionType: 'smart', entityId: '', brand: '',
-    action: '', gesture: 'Index+Thumb', sound: '', hand: 'Right Hand', isSynced: false };
+    action: '', gesture: 'Thumb+Index', sound: '', hand: 'Right Hand', isSynced: false };
   showDeviceTypeStep(draft, false);
 }
 
-export function openEditWizard(id) {
+export async function openEditWizard(id) {
   const normalizedId = normalizeId(id);
   const cfg = state.configs.find(c => normalizeId(c.id) === normalizedId);
   if (!cfg) return;
-  const draft = { ...cfg };
+  const draft = { ...cfg, gesture:normalizeGestureName(cfg.gesture) };
+  if (draft.connectionType === 'smart') {
+    try {
+      const {devices} = await api.get('/smart-devices');
+      draft.availableActions = devices.find(d => d.entity_id === draft.entityId)?.actions;
+    } catch(e) { toast(e.message, 'error'); return; }
+  }
   showActionStep(draft, true);
 }
 
@@ -195,6 +202,8 @@ async function showSmartDeviceStep(draft, editing) {
       listEl.querySelectorAll('.list-item').forEach(item => {
         item.addEventListener('click', () => {
           draft.entityId = item.dataset.id;
+          draft.availableActions = devices.find(d => d.entity_id === draft.entityId)?.actions;
+          if (draft.availableActions?.length) draft.action = draft.availableActions[0];
           draft.brand = '';
           close();
           showActionStep(draft, editing);
@@ -262,7 +271,7 @@ function showBrandStep(draft, editing) {
 
 /* STEP 4 — Action + Gesture + Hand */
 function showActionStep(draft, editing) {
-  const actions = ACTIONS_BY_TYPE[draft.sound] || ACTIONS_BY_TYPE.TV;
+  const actions = draft.availableActions || ACTIONS_BY_TYPE[draft.sound] || ACTIONS_BY_TYPE.TV;
   if (!draft.action || !actions.includes(draft.action)) draft.action = actions[0];
   if (!draft.gesture) draft.gesture = 'Index+Thumb';
   if (!draft.hand) draft.hand = 'Right Hand';

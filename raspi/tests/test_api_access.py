@@ -18,6 +18,16 @@ class ApiAccessTests(unittest.TestCase):
         self.addCleanup(self.stack.close)
         self.stack.enter_context(patch.object(main, 'register_mdns_service', idle_mdns))
         self.client = self.stack.enter_context(TestClient(main.app))
+        original_post = self.client.post
+        def post(path, **kwargs):
+            if path in main._revision_paths:
+                headers = dict(kwargs.pop('headers', {}))
+                response = self.client.get(path, headers=headers)
+                if 'etag' in response.headers:
+                    headers['If-Match'] = response.headers['etag']
+                kwargs['headers'] = headers
+            return original_post(path, **kwargs)
+        self.client.post = post
 
     def test_discovery_and_dashboard_assets_are_public(self):
         self.assertEqual(self.client.get('/ping').json()['service'], 'sensee')
@@ -44,7 +54,9 @@ class ApiAccessTests(unittest.TestCase):
                 response = self.client.get(path)
                 self.assertEqual(response.status_code, 200)
                 self.assertEqual(response.headers['cache-control'], 'no-store')
-        with patch.object(main.frame_hub, 'mjpeg_generator', return_value=iter([b'frame'])):
+        async def frames():
+            yield b'frame'
+        with patch.object(main.frame_hub, 'async_mjpeg_generator', return_value=frames()):
             self.assertEqual(self.client.get('/video').content, b'frame')
 
     def test_configuration_can_be_saved_without_a_key(self):

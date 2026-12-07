@@ -1,5 +1,5 @@
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from gesture_engine.core.wake_gate import WakeGate
 from gesture_engine.runtime import GestureRuntime
@@ -92,16 +92,22 @@ class GestureControlTests(unittest.TestCase):
         self.settings["wakeEnabled"] = False
         self.gate.invalidate_settings()
         self.gate.status()
-        _, old_generation = self.frame(50, [])
-        runtime = GestureRuntime(
-            lambda _msg: None, lambda: [{"sound": "TV", "action": "Mute",
-            "connectionType": "smart", "gesture": "Thumb+Index",
-            "hand": "Both Hands", "entityId": "media_player.tv"}],
-            lambda *_: True, can_dispatch=self.gate.allows)
+        trigger = Mock(return_value=True)
+        runtime = GestureRuntime(Mock(), lambda: [], trigger)
+        runtime.command_guard = lambda source: self.gate.allows(source.gesture)
+        clock = patch("time.monotonic_ns", side_effect=lambda: int(self.now * 1_000_000_000))
+        clock.start()
+        self.addCleanup(clock.stop)
+        def command():
+            ts, _ = self.frame(50, ["Thumb+Index"])
+            runtime.agreement.observe({"Right": "Thumb+Index"}, ts)
+            source = runtime.agreement.capture("Thumb+Index", "Right")
+            self.assertTrue(runtime.enqueue_action("media_player.tv", "Mute", event_ts_ms=ts, source=source))
+            return runtime.action_queue.get_nowait()
+        old = command()
         self.gate.set_paused(True)
         self.gate.set_paused(False)
-        _, new_generation = self.frame(50, [])
-        runtime.take_action("Thumb+Index", "Right Hand", old_generation)
-        self.assertTrue(runtime.action_queue.empty())
-        runtime.take_action("Thumb+Index", "Right Hand", new_generation)
-        self.assertEqual(runtime.action_queue.get_nowait(), ("media_player.tv", "Mute", new_generation))
+        self.assertFalse(runtime.send_queued_action(*old))
+        trigger.assert_not_called()
+        self.assertTrue(runtime.send_queued_action(*command()))
+        trigger.assert_called_once()

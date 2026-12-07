@@ -33,6 +33,9 @@ export const TRANSLATIONS_EL = {
   'Synced': 'Συγχρονισμένο',
   'Pending sync': 'Εκκρεμεί συγχρονισμός',
   'Local PC': 'Τοπικός Υπολογιστής',
+  'Move up': 'Μετακίνηση πάνω',
+  'Move down': 'Μετακίνηση κάτω',
+  'Drag to swap positions': 'Σύρετε για εναλλαγή θέσεων',
 
   // Card menu / toasts
   'Edit': 'Επεξεργασία',

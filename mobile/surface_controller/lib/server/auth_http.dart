@@ -1,34 +1,153 @@
-import 'package:http/http.dart' as raw;
+import 'dart:async';
+import 'dart:io';
 
+import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as raw;
+import 'package:shared_preferences/shared_preferences.dart';
+
+final settingsWriteError = ValueNotifier<String?>(null);
 const _requestTimeout = Duration(seconds: 10);
+
+final _transport = HttpClient()..idleTimeout = const Duration(seconds: 30);
+final _revisions = <String, String>{};
+final _writes = <String, Future<raw.Response>>{};
+const _revisionPaths = {
+  '/configuration',
+  '/engine-settings',
+  '/profiles',
+  '/camera-settings',
+  '/gesture-settings',
+  '/ironman-params',
+  '/voice-settings',
+  '/ha/config',
+};
+
+Map<String, String> _responseHeaders(HttpHeaders headers) {
+  final result = <String, String>{};
+  headers.forEach((name, values) => result[name] = values.join(', '));
+  return result;
+}
 
 Future<raw.Response> _request(
   String method,
   Uri uri, {
   Map<String, String>? headers,
   Object? body,
+  Duration? timeout,
 }) async {
-  final timeout = uri.path.startsWith('/ha/pair/')
+  final deadline = timeout ?? (uri.path.startsWith('/ha/pair/')
       ? const Duration(seconds: 45)
-      : _requestTimeout;
-  final client = raw.Client();
+      : _requestTimeout);
+  HttpClientRequest? request;
+  Timer? timer;
+  bool expired = false;
   try {
-    final request = raw.Request(method, uri)..followRedirects = false;
-    request.headers.addAll(headers ?? {});
-    if (body is String) request.body = body;
-    final stream = await client.send(request).timeout(timeout);
-    final response = await raw.Response.fromStream(stream).timeout(timeout);
+    timer = Timer(deadline, () {
+      expired = true;
+      request?.abort(TimeoutException('Request timed out'));
+    });
+    final opening = _transport.openUrl(method, uri);
+    opening.then((lateRequest) {
+      if (expired) lateRequest.abort(TimeoutException('Request timed out'));
+    }, onError: (Object _) {});
+    request = await opening.timeout(deadline);
+    request.followRedirects = false;
+    headers?.forEach(request.headers.set);
+
+    if (body is String) request.write(body);
+    final stream = await request.close();
+    final bytes = await stream.fold<List<int>>(
+      [],
+      (all, chunk) => all..addAll(chunk),
+    );
+    final response = raw.Response.bytes(
+      bytes,
+      stream.statusCode,
+      headers: _responseHeaders(stream.headers),
+    );
+    if (expired) throw TimeoutException("Request timed out");
     return response;
   } finally {
-    client.close();
+    timer?.cancel();
   }
 }
 
-Future<raw.Response> get(Uri uri, {Map<String, String>? headers}) =>
-    _request('GET', uri, headers: headers);
+Future<void> rememberResponseRevision(Uri uri, raw.Response response) async {
+  final revision = response.headers['etag'];
+  if (response.statusCode == 200 && revision != null) {
+    _revisions[uri.toString()] = revision;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('sensee.revision.$uri', revision);
+  }
+}
+
+Future<raw.Response> get(
+  Uri uri, {
+  Map<String, String>? headers,
+  bool rememberRevision = true,
+  bool Function()? acceptRevision,
+  Duration? timeout,
+}) async {
+  final response = await _request(
+    'GET',
+    uri,
+    headers: headers,
+    timeout: timeout,
+  );
+  if (rememberRevision && (acceptRevision?.call() ?? true)) {
+    await rememberResponseRevision(uri, response);
+  } else if (!_revisions.containsKey(uri.toString())) {
+    final prefs = await SharedPreferences.getInstance();
+    final previous = prefs.getString('sensee.revision.$uri');
+    if (previous != null) _revisions[uri.toString()] = previous;
+  }
+  return response;
+}
 
 Future<raw.Response> post(
   Uri uri, {
   Map<String, String>? headers,
   Object? body,
-}) => _request('POST', uri, headers: headers, body: body);
+}) {
+  final key = uri.toString();
+  final previous = _writes[key];
+  final operation = (() async {
+    if (previous != null) {
+      try {
+        await previous;
+      } catch (_) {}
+    }
+    if (_revisionPaths.contains(uri.path) && !_revisions.containsKey(key)) {
+      final prefs = await SharedPreferences.getInstance();
+      final stored = prefs.getString('sensee.revision.$uri');
+      if (stored != null) {
+        _revisions[key] = stored;
+      } else {
+        await get(uri);
+      }
+    }
+    final revision = _revisions[key];
+    final response = await _request(
+      'POST',
+      uri,
+      headers: {
+        ...?headers,
+        if (revision != null) 'If-Match': revision,
+        if (uri.path == '/profiles' &&
+            _revisions.containsKey(uri.resolve('/configuration').toString()))
+          'If-Match-Configuration':
+              _revisions[uri.resolve('/configuration').toString()]!,
+      },
+      body: body,
+    );
+    settingsWriteError.value = response.statusCode == 412
+        ? 'Settings changed on another client. Your edits are kept; review or reload before retrying.'
+        : response.statusCode >= 400
+        ? 'Settings save failed (${response.statusCode}). Your edits are kept.'
+        : null;
+    await rememberResponseRevision(uri, response);
+    return response;
+  })();
+  _writes[key] = operation;
+  return operation;
+}

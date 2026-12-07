@@ -1,19 +1,32 @@
+import { normalizeGestureName } from './gestures.js';
 import { api } from './api.js';
 import { state, pendingDeletedIds, normalizeId, sanitizeConfigForSync,
          invalidateDashboardCache, triggerDashboardRefresh } from './state.js';
 import { t } from './i18n.js';
 import { toast } from './ui.js';
 
+let mappingVersion = 0;
+let pushesPending = 0;
+
 export async function pullConfigs() {
-  if (state.syncInFlight) return;
+  if (state.syncInFlight || pushesPending || document.hidden) return;
   state.syncInFlight = true;
+  const version = mappingVersion;
   try {
-    const data = await api.get('/configuration');
+    const data = await api.get('/configuration', () => version === mappingVersion && !pushesPending && !state.configs.some(c => !c.isSynced) && !pendingDeletedIds.size);
+    if (version !== mappingVersion || pushesPending) return;
     if (Array.isArray(data)) {
       const serverConfigs = data
         .map(sc => ({ ...sc, id: normalizeId(sc.id) }))
         .filter(sc => sc.id);
       const serverIds = new Set(serverConfigs.map(c => c.id));
+      const hasLocalEdits = state.configs.some(c => !c.isSynced) || pendingDeletedIds.size;
+      if (!hasLocalEdits) {
+        // Adopt the server's saved order, including swaps made on another client.
+        state.configs = serverConfigs.map(c => ({...c, isSynced:true}));
+        if (state.view === 'dashboard') triggerDashboardRefresh();
+        return;
+      }
       // Remove synced configs no longer on server
       state.configs = state.configs.filter(c => !c.isSynced || serverIds.has(normalizeId(c.id)));
       // Merge server configs, skipping any IDs we just deleted
@@ -32,14 +45,28 @@ export async function pullConfigs() {
   finally { state.syncInFlight = false; }
 }
 
-export async function pushConfigs(silent = false) {
+let pushTail = Promise.resolve();
+export function pushConfigs(silent = false) {
+  mappingVersion++;
+  pushesPending++;
+  pushTail = pushTail.catch(() => {}).then(() => performPush(silent)).finally(()=>{ pushesPending--; mappingVersion++; });
+  return pushTail;
+}
+
+async function performPush(silent) {
   try {
     const payload = state.configs
       .map(sanitizeConfigForSync)
       .filter(c => c.id);
+    const deleted = new Set(pendingDeletedIds);
     await api.post('/configuration', payload);
-    state.configs.forEach(c => c.isSynced = true);
-    pendingDeletedIds.clear();
+    const sameOrder = payload.length === state.configs.length &&
+      payload.every((c, index) => c.id === normalizeId(state.configs[index].id));
+    state.configs.forEach(c => {
+      const sent = payload.find(p => p.id === normalizeId(c.id));
+      if (sameOrder && sent && JSON.stringify(sanitizeConfigForSync(c)) === JSON.stringify(sent)) c.isSynced = true;
+    });
+    deleted.forEach(id => pendingDeletedIds.delete(id));
     if (state.view === 'dashboard') triggerDashboardRefresh();
     if (!silent) toast(t('Mappings synced'), 'success');
   } catch (e) {
@@ -87,14 +114,14 @@ export function swapConfigs(idA, idB) {
   state.configs[j].isSynced = false;
   invalidateDashboardCache();
   if (state.view === 'dashboard') triggerDashboardRefresh();
-  pushConfigs(true);
+  return pushConfigs(true);
 }
 
 export function hasConflict(gesture, hand, excludeId = null) {
   const normalizedExcludeId = normalizeId(excludeId);
   return state.configs.some(c => {
     if (normalizeId(c.id) === normalizedExcludeId) return false;
-    if (c.gesture !== gesture) return false;
+    if (normalizeGestureName(c.gesture) !== normalizeGestureName(gesture)) return false;
     if (c.hand === hand) return true;
     if (hand === 'Both Hands' && (c.hand === 'Left Hand' || c.hand === 'Right Hand')) return true;
     if ((hand === 'Left Hand' || hand === 'Right Hand') && c.hand === 'Both Hands') return true;

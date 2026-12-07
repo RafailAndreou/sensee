@@ -21,6 +21,9 @@ void main() {
       requests.add(request);
       await request.drain<void>();
       request.response.statusCode = status;
+      if (request.method == 'GET') {
+        request.response.headers.set('etag', '"current"');
+      }
       request.response.headers.contentType = ContentType.json;
       if (status == 302) {
         request.response.headers.set('location', '/redirected');
@@ -48,8 +51,9 @@ void main() {
       body: '[]',
     );
     expect(response.statusCode, 200);
-    expect(requests.single.method, 'POST');
-    expect(requests.single.headers.value('authorization'), isNull);
+    expect(requests.map((r) => r.method), ['GET', 'POST']);
+    expect(requests.last.headers.value('if-match'), '"current"');
+    expect(requests.every((r) => r.headers.value('authorization') == null), isTrue);
   });
 
   test('HTTP errors are returned to the caller', () async {

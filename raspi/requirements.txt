@@ -1,12 +1,10 @@
 fastapi
 uvicorn[standard]
-mediapipe==0.10.14
-opencv-python
+-r requirements-vision.txt
 zeroconf
 requests
-websockets>=12
-numpy
 pyautogui
 openai-whisper
 sounddevice
 pyperclip
+websockets>=12
