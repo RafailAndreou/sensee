@@ -25,8 +25,8 @@ class HomeAssistantStartupTests(unittest.TestCase):
             compose.write_text("services: {}", encoding="utf-8")
             with patch.dict(os.environ, {"SENSEE_HA_AUTOSTART": "1", "SENSEE_HA_COMPOSE_FILE": str(compose)}), patch.object(ha_startup.shutil, "which", return_value="docker"), patch.object(ha_startup.subprocess, "run", return_value=Mock(returncode=0)) as run:
                 self.assertTrue(ha_startup.ensure_home_assistant_started())
-                self.assertEqual(run.call_args.args[0], ["docker", "compose", "-f", str(compose), "up", "-d", "--no-recreate", "homeassistant"])
-                self.assertEqual(run.call_args.kwargs["cwd"], directory)
+                self.assertEqual(run.call_args.args[0], ["docker", "compose", "-f", str(compose.resolve()), "up", "-d", "--no-recreate", "homeassistant"])
+                self.assertEqual(run.call_args.kwargs["cwd"], str(Path(directory).resolve()))
 
     def test_docker_unavailable_and_timeouts_are_logged_without_crashing(self):
         with patch.dict(os.environ, {"SENSEE_HA_AUTOSTART": "1"}), patch.object(ha_startup.Path, "is_file", return_value=True), patch.object(ha_startup.shutil, "which", return_value="docker"):

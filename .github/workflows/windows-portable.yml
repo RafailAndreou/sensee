@@ -1,0 +1,47 @@
+name: Windows portable smoke
+on:
+  push:
+    branches: [feature/plug-and-play-setup]
+permissions:
+  contents: read
+jobs:
+  portable:
+    if: github.ref == 'refs/heads/feature/plug-and-play-setup'
+    runs-on: windows-2022
+    timeout-minutes: 55
+    env:
+      SENSEE_HA_AUTOSTART: '0'
+      SENSEE_PREVIEW: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          architecture: x64
+      - name: Install dependencies and build the portable ZIP
+        working-directory: raspi
+        shell: cmd
+        run: |
+          python -m pip install -r requirements.txt pyinstaller playwright psutil && python -m unittest tests.test_ha_startup && python build_exe.py
+      - name: Extract and launch
+        shell: pwsh
+        run: |
+          $zip = Resolve-Path raspi/dist/sensee-x64.zip
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash
+          "Commit $env:GITHUB_SHA ZIP SHA256 $hash" | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          $target = Join-Path $env:RUNNER_TEMP "portable-smoke"
+          Expand-Archive $zip $target
+          $dir = Join-Path $target "sensee-x64"
+          $stderr = Join-Path $target "stderr.log"
+          $proc = Start-Process (Join-Path $dir "sensee-x64.exe") -WorkingDirectory $dir -PassThru -RedirectStandardError $stderr
+          try {
+            python raspi/packaging/smoke_windows.py $proc.Id
+            if ($LASTEXITCODE -ne 0) { throw "Packaged dashboard smoke failed" }
+          } catch {
+            Get-Content $stderr -Tail 60
+            throw
+          } finally {
+            if (!$proc.HasExited) { Stop-Process -Id $proc.Id }
+          }
