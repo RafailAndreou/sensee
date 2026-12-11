@@ -45,3 +45,15 @@ jobs:
           } finally {
             if (!$proc.HasExited) { Stop-Process -Id $proc.Id }
           }
+      - name: Encrypt verified ZIP for private delivery
+        shell: pwsh
+        run: |
+          openssl cms -encrypt -binary -stream -aes-256-gcm -in raspi/dist/sensee-x64.zip -outform DER -out sensee-preview.cms -recip raspi/packaging/preview-recipient.pem -keyopt rsa_padding_mode:oaep -keyopt rsa_oaep_md:sha256
+          if ($LASTEXITCODE -ne 0) { throw "Preview encryption failed" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sensee-preview-ciphertext
+          path: sensee-preview.cms
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
