@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from typing import Any, List
 
 from gesture_engine.log import get_logger
-from server import config_cache, file
+from server import config_cache, file, direct_tv
 from gesture_engine import control
 from gesture_engine.calibration import sampler
 from server.models import EngineSettings, TestMode, ProfileRequest
@@ -75,6 +75,8 @@ def _mask_token(token: str) -> str:
 async def lifespan(app: FastAPI):
     app.state.sensee = AppState(current_config=config_cache.get_loaded_config())
     port = int(os.environ.get("SENSEE_PORT", 8000))
+    direct_tv.activate()
+    warm_tv = asyncio.create_task(direct_tv.service.warm_connection())
     frame_hub.start()
     app.state.mdns_task = asyncio.create_task(register_mdns_service(port))
     app.state.udp_task = asyncio.create_task(start_udp_discovery_service(port))
@@ -84,10 +86,14 @@ async def lifespan(app: FastAPI):
         for task in (app.state.mdns_task, app.state.udp_task):
             task.cancel()
         await asyncio.gather(app.state.mdns_task, app.state.udp_task, return_exceptions=True)
+        warm_tv.cancel()
+        await asyncio.gather(warm_tv, return_exceptions=True)
+        direct_tv.service.close()
         frame_hub.close()
         homeassistant.get_http_client().close()
 
 app = FastAPI(lifespan=lifespan)
+app.include_router(direct_tv.router)
 
 
 @app.middleware("http")

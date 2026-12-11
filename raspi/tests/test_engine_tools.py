@@ -55,6 +55,7 @@ class EngineToolsApiTests(unittest.TestCase):
         self.addCleanup(config_cache.set_loaded_config, previous)
         self.addCleanup(control.set_test_mode, False)
         config_cache.set_loaded_config([])
+        self.stack.enter_context(patch.object(main.direct_tv.DirectTV, "warm_connection"))
         self.client = self.stack.enter_context(TestClient(main.app))
 
     def post(self, route, payload, revision=None, **headers):

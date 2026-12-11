@@ -1,5 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
-from PyInstaller.utils.hooks import collect_all
+from PyInstaller.utils.hooks import collect_all, copy_metadata, collect_data_files
 
 block_cipher = None
 
@@ -12,7 +12,7 @@ a = Analysis(
     datas=[
         ('assets', 'assets'),
         ('web', 'web'),
-    ] + _pyautogui_datas,
+    ] + _pyautogui_datas + copy_metadata("androidtvremote2") + collect_data_files("mediapipe"),
     hiddenimports=_pyautogui_hidden + [
         'gesture_engine.camera',
         'gesture_engine.capture',
@@ -55,7 +55,7 @@ a = Analysis(
         'pyautogui',
         'server',
         'server.main',
-        'server.access',
+        'server.direct_tv',
         'server.file',
         'server.models',
         'server.startup',

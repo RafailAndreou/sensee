@@ -8,3 +8,4 @@ openai-whisper
 sounddevice
 pyperclip
 websockets>=12
+androidtvremote2==0.3.3

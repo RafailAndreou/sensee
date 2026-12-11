@@ -17,6 +17,7 @@ class ApiAccessTests(unittest.TestCase):
         self.stack = ExitStack()
         self.addCleanup(self.stack.close)
         self.stack.enter_context(patch.object(main, 'register_mdns_service', idle_mdns))
+        self.stack.enter_context(patch.object(main.direct_tv.DirectTV, "warm_connection"))
         self.client = self.stack.enter_context(TestClient(main.app))
         original_post = self.client.post
         def post(path, **kwargs):

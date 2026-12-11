@@ -1,3 +1,4 @@
+import { showDirectTV } from './direct-tv.js';
 import { normalizeGestureName } from './gestures.js';
 import { state, normalizeId } from './state.js';
 import { t } from './i18n.js';
@@ -15,12 +16,22 @@ export function openAddWizard() {
   showDeviceTypeStep(draft, false);
 }
 
+export function openDirectTVWizard(draft = {gesture: 'Thumb+Index', hand: 'Right Hand', sound: 'TV'}) {
+  showDirectTV(entity => {
+    Object.assign(draft, {id: nextId(), connectionType: 'smart', entityId: entity,
+      brand: 'Android TV', availableActions: ['Increase volume', 'Decrease volume']});
+    showActionStep(draft, false);
+  });
+}
+
 export async function openEditWizard(id) {
   const normalizedId = normalizeId(id);
   const cfg = state.configs.find(c => normalizeId(c.id) === normalizedId);
   if (!cfg) return;
   const draft = { ...cfg, gesture:normalizeGestureName(cfg.gesture) };
-  if (draft.connectionType === 'smart') {
+  if (draft.entityId?.startsWith('sensee_androidtv.')) {
+    draft.availableActions = ['Increase volume', 'Decrease volume'];
+  } else if (draft.connectionType === 'smart') {
     try {
       const {devices} = await api.get('/smart-devices');
       draft.availableActions = devices.find(d => d.entity_id === draft.entityId)?.actions;
@@ -101,6 +112,7 @@ function showConnectionMethodStep(draft, editing) {
       </div>
       <div class="modal-body">
         <div class="method-grid">
+          ${draft.sound === 'TV' ? '<button class="method-card" id="method-direct" type="button">Android / Google TV · Direct volume control</button>' : ''}
           <div class="method-card" id="method-smart">
             <div class="method-card-icon">🏠</div>
             <div class="method-card-body">
@@ -129,6 +141,10 @@ function showConnectionMethodStep(draft, editing) {
       </div>`;
 
     modal.querySelector('#step2-close').addEventListener('click', close);
+    modal.querySelector('#method-direct')?.addEventListener('click', () => {
+      close();
+      openDirectTVWizard(draft);
+    });
     modal.querySelector('#method-smart').addEventListener('click', () => {
       draft.connectionType = 'smart'; close(); showSmartDeviceStep(draft, editing);
     });

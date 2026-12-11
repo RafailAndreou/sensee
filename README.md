@@ -93,6 +93,29 @@ pip install -r requirements.txt
 python gesture.py
 ```
 
+On a Windows x64 PC with a camera, open the dashboard and check the Camera view.
+For an Android TV or Google TV running **Android TV Remote Service v2**, use
+**Connect Android / Google TV** on the empty dashboard (or **+ → TV → Android / Google TV · Direct volume control**). Select the discovered
+TV or enter its private IPv4 address. Request the code, enter the six characters
+displayed on the TV, then choose Increase or Decrease volume, a gesture and hand,
+and **Add Mapping**. Enable listening (and perform your wake gesture if configured).
+The TV must support volume keys; fixed-volume or external audio systems may handle them differently.
+
+Direct mode supports one paired TV per Windows account. Replacing it requires a
+new TV code. The local client certificate and private key stay in the user's
+`%LOCALAPPDATA%/Sensee/androidtv` directory, separate from the portable program.
+The saved TV certificate fingerprint is checked before sending volume commands.
+Use the existing trusted-LAN dashboard; no TV PIN is saved. Direct mode needs
+neither Home Assistant nor Docker. Existing Home Assistant mappings still use
+their configured transport. Set `SENSEE_HA_AUTOSTART=1` to request Compose
+startup before configuring Home Assistant on a fresh installation.
+
+To build a private portable candidate on Windows x64, use a fresh Python 3.11
+x64 environment and run the installation commands above, then
+`python build_exe.py` from `raspi`. Extract `dist/sensee-x64.zip` on the
+test PC and launch `sensee-x64/sensee-x64.exe` with the entire extracted folder
+intact. Native Windows build and clean-PC execution require a Windows runner.
+
 Running `gesture.py` starts the FastAPI server and opens the web UI in your browser (`/web`) on the first available port from `8000-8004`.
 
 For operation without the local camera window, set `SENSEE_PREVIEW=0` before
@@ -374,7 +397,7 @@ cd raspi
 SENSEE_REQUIRE_MEDIAPIPE=1 ../.venv/bin/python -m unittest discover -s tests -p 'test_*.py'
 ```
 
-The pinned vision requirements keep MediaPipe 0.10.14, NumPy 1.26.4, OpenCV
+The pinned vision requirements keep MediaPipe 0.10.21, NumPy 1.26.4, OpenCV
 4.10.0.84, protobuf 4.25.9 and JAX/JAXlib 0.4.30 compatible. The integration test
 loads the repository's actual gesture recognizer model and runs both native image
 inference and the asynchronous live-stream callback on a synthetic blank image.

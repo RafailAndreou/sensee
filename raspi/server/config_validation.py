@@ -40,7 +40,15 @@ def _find_invalid_hand_combination(configs: list[dict]):
 
 def validate_configuration_payload(configs: list[dict]) -> str | None:
     from server.ha_services import action_service_data
+    from server.direct_tv import PREFIX, KEYS
     for config in configs:
+        if str(config.get('entityId', '')).startswith(PREFIX):
+            fingerprint = config['entityId'][len(PREFIX):]
+            if len(fingerprint) != 64 or any(ch not in '0123456789abcdef' for ch in fingerprint):
+                return 'Invalid direct TV identifier.'
+            if config.get('connectionType') != 'smart' or config.get('sound') != 'TV' or config.get('action') not in KEYS:
+                return 'Direct Android TV supports volume up and down.'
+            continue
         if (config.get('connectionType') == 'smart' or config.get('entityId')) and str(config.get('sound','')).lower() != 'pc':
             try:
                 action_service_data(config.get('entityId', ''), config.get('action', ''))

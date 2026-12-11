@@ -35,7 +35,9 @@ def ensure_home_assistant_started():
     if mode == "auto":
         from server.ha_config import get_ha_config
 
-        url, _ = get_ha_config()
+        url, token = get_ha_config()
+        if not url and not token and not os.getenv("SENSEE_HA_COMPOSE_FILE"):
+            return False
         if not _is_local_url(url):
             logger.info("Using a remote Home Assistant; skipping local Docker startup.")
             return False

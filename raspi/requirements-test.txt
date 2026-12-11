@@ -8,3 +8,4 @@ opencv-contrib-python==4.10.0.84
 numpy==1.26.4
 pyautogui
 websockets>=12
+androidtvremote2==0.3.3

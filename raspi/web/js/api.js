@@ -26,7 +26,7 @@ export const api = {
       if (!revisions.has(path) && ['/configuration','/engine-settings','/profiles','/camera-settings','/gesture-settings','/voice-settings','/ironman-params','/ha/config'].includes(path)) await this.get(path);
       const revision = revisions.get(path);
       const r = await fetch(this.base + path, {
-        method: 'POST', credentials: 'same-origin', signal: AbortSignal.timeout(path.startsWith('/ha/pair/') ? 45000 : 10000),
+        method: 'POST', credentials: 'same-origin', signal: AbortSignal.timeout(path.startsWith('/ha/pair/') || path.startsWith('/direct-tv/') ? 45000 : 10000),
         headers: { 'Content-Type': 'application/json', ...(revision ? {'If-Match': revision} : {}),
           ...(path === '/profiles' && revisions.has('/configuration') ? {'If-Match-Configuration':revisions.get('/configuration')} : {}) },
         body: snapshot,

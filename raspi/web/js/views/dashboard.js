@@ -5,7 +5,7 @@ import { DEVICE_META, GESTURES, HANDS } from '../constants.js';
 import { escHtml, escAttr } from '../utils.js';
 import { showCtxMenu, toast } from '../ui.js';
 import { pushConfigs, deleteConfig, swapConfigs } from '../config-sync.js';
-import { openAddWizard, openEditWizard } from '../wizard.js';
+import { openAddWizard, openEditWizard, openDirectTVWizard } from '../wizard.js';
 
 let disposeReorder = () => {};
 
@@ -32,6 +32,7 @@ export function renderDashboard() {
         <div class="empty-icon">🖐</div>
         <div class="empty-title">${escHtml(t('No gesture mappings yet'))}</div>
         <div class="empty-sub">${escHtml(t('Tap the + button to connect a device and assign a gesture.'))}</div>
+        <button class="btn btn-primary" id="setup-direct-tv">${escHtml(t('Connect Android / Google TV'))}</button>
        </div>`
     : `<div class="gesture-grid">${configs.map(renderGestureCard).join('')}</div>`;
 
@@ -50,6 +51,7 @@ export function renderDashboard() {
     <button class="fab" id="add-fab" title="${escAttr(t('Add Mapping'))}">+</button>
   `;
 
+  document.getElementById('setup-direct-tv')?.addEventListener('click', () => openDirectTVWizard());
   document.getElementById('add-fab').addEventListener('click', openAddWizard);
   document.getElementById('sync-btn')?.addEventListener('click', () => pushConfigs(false));
 

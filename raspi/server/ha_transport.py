@@ -225,6 +225,9 @@ def _trigger_ha_action_unlocked(entity_id: str, action_type: str, *, is_current=
 
 def trigger_ha_action(entity_id, action_type, *, is_current=None):
     guard = _origin_guard(is_current)
+    from server import direct_tv
+    if entity_id.startswith(direct_tv.PREFIX):
+        return direct_tv.dispatch(entity_id, action_type, guard)
     return _trigger_ha_action_unlocked(entity_id, action_type, is_current=guard)
 
 

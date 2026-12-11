@@ -1,6 +1,7 @@
 import { state } from './state.js';
 
 export const TRANSLATIONS_EL = {
+  'Connect Android / Google TV': 'Σύνδεση Android / Google TV',
   'Gestures paused': 'Οι χειρονομίες είναι σε παύση',
   'Waiting for camera': 'Αναμονή για κάμερα',
   'Waiting for wake gesture': 'Αναμονή για χειρονομία ενεργοποίησης',
