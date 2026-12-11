@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from typing import Any, List
 
 from gesture_engine.log import get_logger
-from server import config_cache, file, direct_tv
+from server import config_cache, file, direct_tv, ha_setup
 from gesture_engine import control
 from gesture_engine.calibration import sampler
 from server.models import EngineSettings, TestMode, ProfileRequest
@@ -94,6 +94,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(lifespan=lifespan)
 app.include_router(direct_tv.router)
+app.include_router(ha_setup.router)
 
 
 @app.middleware("http")

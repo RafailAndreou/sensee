@@ -90,6 +90,12 @@ export async function renderHASettings() {
     <div class="view">
       <button class="back-btn" id="back-btn">${escHtml(t('‹ Settings'))}</button>
       <div class="page-header"><div><div class="page-title">${escHtml(t('Home Assistant'))}</div></div></div>
+      <div class="field-group">
+        <button class="btn btn-ghost" id="ha-check">Set up Home Assistant</button>
+        <p id="ha-guide" role="status"></p>
+        <a hidden id="ha-install" href="https://docs.docker.com/desktop/setup/install/windows-install/" target="_blank" rel="noopener">Install Docker Desktop for Windows</a>
+        <button hidden id="ha-start" class="btn btn-primary">Start a local Home Assistant container</button>
+      </div>
       <div class="settings-form">
         <div class="field-group">
           <div class="field-label">${escHtml(t('Server URL'))}</div>
@@ -107,6 +113,33 @@ export async function renderHASettings() {
     </div>`;
 
   document.getElementById('back-btn').addEventListener('click', () => navigate('settings'));
+  const check = document.getElementById('ha-check'), start = document.getElementById('ha-start');
+  const guide = document.getElementById('ha-guide'), install = document.getElementById('ha-install');
+  const messages = {
+    configured_reachable: 'The configured server responded. Use the URL and token fields below to keep or change your connection.',
+    configured_unconfirmed: 'A connection is configured, but its server could not be confirmed. Check its address below.',
+    local_service: 'Port 8123 is occupied. On the engine PC, check http://127.0.0.1:8123. If it is your Home Assistant, enter its URL and token below.',
+    local_unconfirmed: 'Could not check local port 8123. Check the engine PC and retry.',
+    missing_docker: 'For optional local setup, install Docker Desktop yourself, start it, then check again.',
+    daemon_unavailable: 'Start Docker Desktop with Linux containers, then check again.',
+    missing_compose: 'Enable the Compose plugin in Docker Desktop, then check again.',
+    ready: 'From localhost on the engine PC you can start a separate, loopback-only Home Assistant. To use your own instance, enter its URL and token below.',
+    started: 'On the engine PC open http://127.0.0.1:8123, complete owner onboarding, create a long-lived token in your profile, and enter the URL and token below.'
+  };
+  async function setup(create) {
+    start.hidden = install.hidden = true;
+    check.disabled = true;
+    guide.textContent = create ? 'Starting the container…' : 'Checking setup…';
+    try {
+      const {state} = create ? await api.post('/ha/setup/start', {}) : await api.get('/ha/setup');
+      guide.textContent = messages[state];
+      start.hidden = state !== 'ready';
+      install.hidden = state !== 'missing_docker';
+    } catch (error) { guide.textContent = error.message; }
+    finally { check.disabled = false; check.textContent = 'Check setup again'; }
+  }
+  check.onclick = () => setup(false);
+  start.onclick = () => setup(true);
   document.getElementById('ha-save').addEventListener('click', async () => {
     const url = document.getElementById('ha-url').value.trim();
     const token = document.getElementById('ha-token').value.trim();

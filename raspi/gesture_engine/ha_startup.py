@@ -28,7 +28,7 @@ def _is_local_url(url):
 
 
 def ensure_home_assistant_started():
-    mode = os.getenv("SENSEE_HA_AUTOSTART", "auto").strip().lower()
+    mode = os.getenv("SENSEE_HA_AUTOSTART", "off").strip().lower()
     if mode in {"0", "false", "off", "no"}:
         logger.info("Home Assistant Docker auto-start is disabled.")
         return False
